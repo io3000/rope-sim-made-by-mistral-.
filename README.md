@@ -23,9 +23,10 @@ python3 rope_sim.py   # erzeugt seil.gif (240 Frames, schwingender Anker)
 
 **`Rope Physik.sb3`** ist die fertige Scratch-Umsetzung – direkt auf [scratch.mit.edu](https://scratch.mit.edu) über *Datei → Von deinem Computer laden* öffnen.
 
-- **Steuerung:** Grüne Fahne → das Seil hängt an der Maus und lässt sich schwingen
+- **Steuerung:** Grüne Fahne → das Seil hängt oben in der Mitte (0, 180) herunter
+- **Greif-Mechanik:** Maustaste in der Nähe des Seils (60 px Reichweite) drücken → der nächstgelegene Punkt klebt am Mauszeiger; ziehen, schwingen, loslassen → das Seil schwingt realistisch zurück in die Ruheposition. Die Variable `Ziehen` zeigt an, ob gerade gezogen wird (1) oder nicht (0)
 - **Physik (identisch zu rope_sim.py):** 20 Punkte in den Listen `X`, `Y`, `alte X`, `alte Y`, Schwerkraft −0,35/Frame, Dämpfung 0,985, 10 Constraint-Iterationen
-- **Angepasst für Scratch:** y-Achse invertiert (Scratch: +y = oben), Segmentlänge 14, Anker = Punkt 1 folgt der Maus
+- **Angepasst für Scratch:** y-Achse invertiert (Scratch: +y = oben), Segmentlänge 14, Punkt 1 ist fest oben in der Mitte verankert, gegriffener Punkt folgt der Maus
 
 ### Selbst generieren
 

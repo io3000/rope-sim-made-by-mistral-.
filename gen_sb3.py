@@ -2,7 +2,8 @@
 import json, hashlib, zipfile
 
 # ---------- IDs für Variablen & Listen ----------
-VIDS = {n: f"var_{n}" for n in ["i", "j", "vx", "vy", "dx", "dy", "d", "diff"]}
+VIDS = {n: f"var_{n}" for n in ["i", "j", "vx", "vy", "dx", "dy", "d", "diff",
+                                 "Ziehen", "alteZiehen", "greifIndex", "greifDist"]}
 LIDS = {n: f"list_{n}" for n in ["X", "Y", "alte X", "alte Y"]}
 
 class B:
@@ -28,6 +29,11 @@ class B:
         return [3, bid, sh]
     def V(self, name):  return [3, [12, name, VIDS[name]], [4, "10"]]
     def L(self, name):  return [3, [13, name, LIDS[name]], [4, "10"]]
+    def b_(self, bid):  return [2, bid]              # Boolean-Block als Input
+    def eq_(self, a, b): return self.op("operator_equals", a, b)
+    def gt_(self, a, b): return self.op("operator_gt", a, b)
+    def and_(self, a, b): return self.add("operator_and", {"OPERAND1": self.b_(a), "OPERAND2": self.b_(b)})
+    def mousedown(self): return self.add("sensing_mousedown")
     def N(self, v):     return [1, [4, str(v)]]
     def T(self, v):     return [1, [10, str(v)]]
     def _wrap(self, v):
@@ -35,8 +41,14 @@ class B:
         return self.e_num(v) if isinstance(v, str) else v
     def op(self, opcode, a=None, b=None, fields=None):
         ins = {}
-        if a is not None: ins["NUM1" if opcode != "operator_mathop" else "NUM"] = self._wrap(a)
-        if b is not None: ins["NUM2"] = self._wrap(b)
+        if opcode in ("operator_equals", "operator_gt", "operator_lt"):
+            first, second = "OPERAND1", "OPERAND2"
+        elif opcode == "operator_mathop":
+            first, second = "NUM", None          # operator_mathop hat nur EINEN Input: NUM
+        else:
+            first, second = "NUM1", "NUM2"
+        if a is not None: ins[first] = self._wrap(a)
+        if b is not None: ins[second] = self._wrap(b)
         return self.add(opcode, ins, fields or {})
     def add_(self, a, b): return self.op("operator_add", a, b)
     def sub_(self, a, b): return self.op("operator_subtract", a, b)
@@ -80,16 +92,18 @@ s("pen_clear")
 for name in LIDS:
     s("data_deletealloflist", None, {"LIST": [name, LIDS[name]]})
 s("data_setvariableto", {"VALUE": Bk.T("0")}, {"VARIABLE": ["i", VIDS["i"]]})
+s("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["Ziehen", VIDS["Ziehen"]]})
+s("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["alteZiehen", VIDS["alteZiehen"]]})
+s("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["greifIndex", VIDS["greifIndex"]]})
 
 # --- Setup: 30 Punkte anlegen ---
-setup_steps = []
-X_item  = lambda ins_owner: Bk.add_(Bk.N(-100), Bk.mul_(Bk.V("i"), Bk.N(14)))
-Y_item  = lambda ins_owner: Bk.N(100)
 setup_steps = [
-    ("data_addtolist",    {"ITEM": Bk.e_num(Bk.add_(Bk.N(-100), Bk.mul_(Bk.V("i"), Bk.N(14))))}, {"LIST": ["X", LIDS["X"]]}),
-    ("data_addtolist",    {"ITEM": Bk.N(100)}, {"LIST": ["Y", LIDS["Y"]]}),
-    ("data_addtolist",    {"ITEM": Bk.e_num(Bk.add_(Bk.N(-100), Bk.mul_(Bk.V("i"), Bk.N(14))))}, {"LIST": ["alte X", LIDS["alte X"]]}),
-    ("data_addtolist",    {"ITEM": Bk.N(100)}, {"LIST": ["alte Y", LIDS["alte Y"]]}),
+    # Seil startet VERTIKAL haengend unter dem Anker (0, 180):
+    #   X = 0, Y = 180 - (i-1)*14  -> Ruheposition, kein Pendel-Schwung beim Start
+    ("data_addtolist",    {"ITEM": Bk.N(0)}, {"LIST": ["X", LIDS["X"]]}),
+    ("data_addtolist",    {"ITEM": Bk.e_num(Bk.sub_(Bk.N(180), Bk.mul_(Bk.sub_(Bk.V("i"), Bk.N(1)), Bk.N(14))))}, {"LIST": ["Y", LIDS["Y"]]}),
+    ("data_addtolist",    {"ITEM": Bk.N(0)}, {"LIST": ["alte X", LIDS["alte X"]]}),
+    ("data_addtolist",    {"ITEM": Bk.e_num(Bk.sub_(Bk.N(180), Bk.mul_(Bk.sub_(Bk.V("i"), Bk.N(1)), Bk.N(14))))}, {"LIST": ["alte Y", LIDS["alte Y"]]}),
     ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
 ]
 s("control_repeat", {"TIMES": Bk.N(20), "SUBSTACK": substack_of(None, setup_steps)})  # 20 Punkte = 19×14 = 266 px → hängt nicht bis zum Bühnenrand
@@ -135,9 +149,16 @@ cons_inner = ("control_repeat",
 cons_iter_steps = [
     ("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["j", VIDS["j"]]}),
     cons_inner,
-    # Anker auf Maus setzen
-    ("data_replaceitemoflist", {"INDEX": Bk.N(1), "ITEM": Bk.e_text(Bk.mouse("x"))}, {"LIST": ["X", LIDS["X"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.N(1), "ITEM": Bk.e_text(Bk.mouse("y"))}, {"LIST": ["Y", LIDS["Y"]]}),
+    # Anker: Punkt 1 hängt IMMER oben in der Mitte (0, 180) – kein Ruck beim Loslassen
+    ("data_replaceitemoflist", {"INDEX": Bk.N(1), "ITEM": Bk.N(0)}, {"LIST": ["X", LIDS["X"]]}),
+    ("data_replaceitemoflist", {"INDEX": Bk.N(1), "ITEM": Bk.N(180)}, {"LIST": ["Y", LIDS["Y"]]}),
+    # Greif-Punkt an die Maus kleben (nur solange gezogen wird)
+    ("control_if",
+     {"CONDITION": [2, Bk.and_(Bk.eq_(Bk.V("Ziehen"), Bk.N(1)), Bk.gt_(Bk.V("greifIndex"), Bk.N(0)))],
+      "SUBSTACK": substack_of(None, [
+          ("data_replaceitemoflist", {"INDEX": Bk.V("greifIndex"), "ITEM": Bk.e_text(Bk.mouse("x"))}, {"LIST": ["X", LIDS["X"]]}),
+          ("data_replaceitemoflist", {"INDEX": Bk.V("greifIndex"), "ITEM": Bk.e_text(Bk.mouse("y"))}, {"LIST": ["Y", LIDS["Y"]]}),
+      ])}, None),
 ]
 cons_block = ("control_repeat", {"TIMES": Bk.N(10), "SUBSTACK": substack_of(None, cons_iter_steps)}, {})
 
@@ -162,6 +183,39 @@ Bk.d[proto]["mutation"] = {"tagName": "mutation", "children": [], "proccode": PR
 proc_def = Bk.add("procedures_definition", {"custom_block": [1, proto]}, top=True)
 Bk.d[proto]["parent"] = proc_def
 physik, _ = chain(proc_def)
+# 1) Ziehen = Maustaste gehalten?
+physik("control_if_else",
+       {"CONDITION": [2, Bk.mousedown()],
+        "SUBSTACK": substack_of(None, [
+            ("data_setvariableto", {"VALUE": Bk.N(1)}, {"VARIABLE": ["Ziehen", VIDS["Ziehen"]]}),
+        ]),
+        "SUBSTACK2": substack_of(None, [
+            ("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["Ziehen", VIDS["Ziehen"]]}),
+        ])}, None)
+# 2) Steigende Flanke (0→1): nächstgelegenen Punkt greifen (nur in 60 px Reichweite)
+physik("control_if",
+       {"CONDITION": [2, Bk.and_(Bk.eq_(Bk.V("Ziehen"), Bk.N(1)), Bk.eq_(Bk.V("alteZiehen"), Bk.N(0)))],
+        "SUBSTACK": substack_of(None, [
+            ("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["greifIndex", VIDS["greifIndex"]]}),
+            ("data_setvariableto", {"VALUE": Bk.N(60)}, {"VARIABLE": ["greifDist", VIDS["greifDist"]]}),
+            ("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["i", VIDS["i"]]}),
+            ("control_repeat",
+             {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
+              "SUBSTACK": substack_of(None, [
+                  ("data_setvariableto", {"VALUE": Bk.e_text(Bk.sub_(Bk.mouse("x"), Bk.item("X", Bk.V("i"))))}, {"VARIABLE": ["dx", VIDS["dx"]]}),
+                  ("data_setvariableto", {"VALUE": Bk.e_text(Bk.sub_(Bk.mouse("y"), Bk.item("Y", Bk.V("i"))))}, {"VARIABLE": ["dy", VIDS["dy"]]}),
+                  ("data_setvariableto", {"VALUE": Bk.e_text(Bk.sqrt_(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.V("dx")), Bk.mul_(Bk.V("dy"), Bk.V("dy")))))}, {"VARIABLE": ["d", VIDS["d"]]}),
+                  ("control_if",
+                   {"CONDITION": [2, Bk.gt_(Bk.V("greifDist"), Bk.V("d"))],
+                    "SUBSTACK": substack_of(None, [
+                        ("data_setvariableto", {"VALUE": Bk.V("d")}, {"VARIABLE": ["greifDist", VIDS["greifDist"]]}),
+                        ("data_setvariableto", {"VALUE": Bk.V("i")}, {"VARIABLE": ["greifIndex", VIDS["greifIndex"]]}),
+                    ])}, None),
+                  ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
+              ])}, None),
+        ])}, None)
+# 3) Flanke merken
+physik("data_setvariableto", {"VALUE": Bk.V("Ziehen")}, {"VARIABLE": ["alteZiehen", VIDS["alteZiehen"]]})
 physik("pen_clear")
 physik("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["i", VIDS["i"]]})
 physik(*integ_block)
@@ -226,6 +280,11 @@ monitors = [
      "width": 0, "height": 0, "x": 5 + k * 100, "y": 5, "visible": name in ("X", "Y"),
      "sliderMin": 0, "sliderMax": 100, "isDiscrete": True}
     for k, (name, lid) in enumerate(LIDS.items())
+] + [
+    {"id": "var_Ziehen", "mode": "default", "opcode": "data_variable",
+     "params": {"VARIABLE": "Ziehen", "VARIABLE_ID": "var_Ziehen"}, "spriteName": None,
+     "value": 0, "width": 0, "height": 0, "x": 5, "y": 160, "visible": True,
+     "sliderMin": 0, "sliderMax": 1, "isDiscrete": True},
 ]
 project = {
     "targets": [stage, sprite],
