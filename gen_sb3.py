@@ -92,7 +92,7 @@ setup_steps = [
     ("data_addtolist",    {"ITEM": Bk.N(100)}, {"LIST": ["alte Y", LIDS["alte Y"]]}),
     ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
 ]
-s("control_repeat", {"TIMES": Bk.N(30), "SUBSTACK": substack_of(None, setup_steps)})
+s("control_repeat", {"TIMES": Bk.N(20), "SUBSTACK": substack_of(None, setup_steps)})  # 20 Punkte = 19×14 = 266 px → hängt nicht bis zum Bühnenrand
 
 s("pen_setPenSizeTo", {"SIZE": Bk.N(4)})
 s("pen_setPenColorToColor", {"COLOR": [1, [9, "#e8c170"]]})
@@ -168,6 +168,7 @@ physik(*integ_block)
 physik(*cons_block)
 for op, ins, f in draw_steps:
     physik(op, ins, f)
+physik("pen_penUp")   # Stift am Ende hoch, damit keine Linie zurück zur Maus/Anker-Startposition entsteht
 
 # Forever-Loop ruft genau diesen Custom-Block auf
 fc, _ = chain(None)
@@ -233,8 +234,8 @@ project = {
     "meta": {"semver": "3.0.0", "vm": "0.2.0-prerelease.20220222132735", "agent": "python-sb3-generator"},
 }
 
-with zipfile.ZipFile("rope.sb3", "w", zipfile.ZIP_DEFLATED) as z:
+with zipfile.ZipFile("Rope Physik.sb3", "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("project.json", json.dumps(project))
     z.writestr(bd_md5, backdrop_svg)
     z.writestr(sp_md5, rope_svg)
-print("rope.sb3 geschrieben.")
+print("Rope Physik.sb3 geschrieben.")
