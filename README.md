@@ -34,3 +34,7 @@ python3 gen_sb3.py   # erzeugt rope.sb3 aus dem Block-Generator
 ```
 
 Der Generator baut `project.json` (Scratch-Block-Graph) programmatisch – nützlich als Vorlage, um weitere Scratch-Projekte per Skript zu erzeugen.
+
+### ⚠️ Wichtig: „Ohne Bildschirmaktualisierung"
+
+Die komplette Physik steckt im Custom-Block `Physik` mit **„Ohne Bildschirmaktualisierung ausführen"** (Warp). Ohne dieses Detail führt Scratch im Normalmodus jede `wiederhole`-Iteration nur **1× pro Frame** aus – ein Physik-Schritt würde ~12 s brauchen und der Stift würde Halbzustände zeichnen (wildes Linien-Chaos). Das ist der häufigste Grund, warum Verlet-Seile in Scratch „komische Linien" malen.

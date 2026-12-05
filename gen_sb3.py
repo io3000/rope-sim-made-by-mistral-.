@@ -151,14 +151,30 @@ draw_steps = [
                             ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
                         ])}, None),
 ]
-forever_steps = [
-    ("pen_clear", None, None),
-    ("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["i", VIDS["i"]]}),
-    integ_block,
-    cons_block,
-    ("pen_penUp", None, None),
-] + [(op, ins, f) for op, ins, f in draw_steps]
-s("control_forever", {"SUBSTACK": substack_of(None, forever_steps)})
+# ---------- Custom-Block "Physik" (warp = ohne Bildschirmaktualisierung) ----------
+# Im Scratch-Normalmodus läuft "wiederhole" nur 1x pro Frame! Nur ein warp-Block
+# macht alle ~350 Iterationen atomar in einem Frame.
+PROC_CODE = "Physik"
+proto = Bk.add("procedures_prototype", shadow=True)
+Bk.d[proto]["mutation"] = {"tagName": "mutation", "children": [], "proccode": PROC_CODE,
+                           "argumentids": "[]", "argumentnames": "[]",
+                           "argumentdefaults": "[]", "warp": "true"}
+proc_def = Bk.add("procedures_definition", {"custom_block": [1, proto]}, top=True)
+Bk.d[proto]["parent"] = proc_def
+physik, _ = chain(proc_def)
+physik("pen_clear")
+physik("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["i", VIDS["i"]]})
+physik(*integ_block)
+physik(*cons_block)
+for op, ins, f in draw_steps:
+    physik(op, ins, f)
+
+# Forever-Loop ruft genau diesen Custom-Block auf
+fc, _ = chain(None)
+call_block = fc("procedures_call")
+Bk.d[call_block]["mutation"] = {"tagName": "mutation", "children": [], "proccode": PROC_CODE,
+                                "argumentids": "[]"}
+s("control_forever", {"SUBSTACK": [2, call_block]})
 
 # ---------- Parent-Fixup (jeder referenzierte Block bekommt parent) ----------
 for bid, b in Bk.d.items():
