@@ -1,4 +1,4 @@
-# Rope Sim – Verlet-Seil
+# Rope Sim – Verlet-Physik-Spielplatz
 
 Python-Referenzimplementierung eines realistischen Seils (Verlet-Integration + Abstands-Constraints), konzipiert als Vorlage für ein Scratch-Projekt.
 
@@ -23,10 +23,14 @@ python3 rope_sim.py   # erzeugt seil.gif (240 Frames, schwingender Anker)
 
 **`Rope Physik.sb3`** ist die fertige Scratch-Umsetzung – direkt auf [scratch.mit.edu](https://scratch.mit.edu) über *Datei → Von deinem Computer laden* öffnen.
 
-- **Steuerung:** Grüne Fahne → das Seil hängt oben in der Mitte (0, 180) herunter
-- **Greif-Mechanik:** Maustaste in der Nähe des Seils (60 px Reichweite) drücken → der nächstgelegene Punkt klebt am Mauszeiger; ziehen, schwingen, loslassen → das Seil schwingt realistisch zurück in die Ruheposition. Die Variable `Ziehen` zeigt an, ob gerade gezogen wird (1) oder nicht (0)
-- **Physik (identisch zu rope_sim.py):** 20 Punkte in den Listen `X`, `Y`, `alte X`, `alte Y`, Schwerkraft −0,35/Frame, Dämpfung 0,985, 10 Constraint-Iterationen
-- **Angepasst für Scratch:** y-Achse invertiert (Scratch: +y = oben), Segmentlänge 14, Punkt 1 ist fest oben in der Mitte verankert, gegriffener Punkt folgt der Maus
+- **Steuerung:** Grüne Fahne → Seil hängt oben in der Mitte (0, 180), Box, Ball und Person fallen auf den Boden
+- **Objekte (alle greifbar – Maustaste in 60 px Reichweite drücken, ziehen, loslassen):**
+  - ⚪ **Seil** (gold): 20 Punkte, hängt am Anker und schwingt
+  - 🟫 **Box** (braun): 4 Ecken + Diagonalen-Versteifung – kippt und dreht sich physikalisch korrekt
+  - 🔴 **Ball** (rot): springt mit Restitution 0,4 auf dem Boden
+  - 🟦 **Person** (blau): klotzige Ragdoll-Figur aus 11 Gelenken – zusammenziehen, schleudern, fallen lassen
+- **Physik (identisch zu rope_sim.py):** 36 Punkte in den Listen `X`, `Y`, `alte X`, `alte Y`, generische Constraint-Tabelle (`CA`/`CB`/`CR` = Punkt a, Punkt b, Ruhelänge), Schwerkraft −0,35/Frame, Dämpfung 0,985, 10 Constraint-Iterationen, Bodenkollision mit Reibung
+- **Angepasst für Scratch:** y-Achse invertiert (Scratch: +y = oben), Punkt 1 (Seilanker) ist fest oben in der Mitte verankert, gegriffener Punkt folgt der Maus, Variable `Ziehen` = 1 beim Ziehen
 
 ### Selbst generieren
 

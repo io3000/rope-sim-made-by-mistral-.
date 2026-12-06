@@ -1,10 +1,56 @@
-"""Erzeugt eine echte Scratch-3-Datei (rope.sb3) mit Verlet-Seil-Physik."""
+"""Erzeugt eine echte Scratch-3-Datei (Rope Physik.sb3):
+Verlet-Seil + rotierende Box + springender Ball + klotzige Ragdoll-Figur.
+
+Alle Objekte teilen sich EIN Punktsystem (Listen X/Y/alte X/alte Y) und eine
+generische Constraint-Tabelle (Listen CA/CB/CR = Punkt a, Punkt b, Ruhelänge).
+Ziehen/Loslassen funktioniert generisch am nächsten Punkt (60 px Reichweite).
+"""
 import json, hashlib, zipfile
 
 # ---------- IDs für Variablen & Listen ----------
-VIDS = {n: f"var_{n}" for n in ["i", "j", "vx", "vy", "dx", "dy", "d", "diff",
-                                 "Ziehen", "alteZiehen", "greifIndex", "greifDist"]}
-LIDS = {n: f"list_{n}" for n in ["X", "Y", "alte X", "alte Y"]}
+VIDS = {n: f"var_{n}" for n in ["i", "j", "k", "m", "vx", "vy", "dx", "dy", "d", "diff",
+                                "ang", "ca", "cb", "cr", "za", "zb",
+                                "Ziehen", "alteZiehen", "greifIndex", "greifDist"]}
+LIDS = {n: f"list_{n}" for n in ["X", "Y", "alte X", "alte Y", "CA", "CB", "CR", "ZA", "ZB"]}
+
+# ---------- Objekt-Layout (Punkt-Indizes) ----------
+N_ROPE = 20                       # Punkte 1..20 (Punkt 1 = Anker oben Mitte)
+BOX    = [21, 22, 23, 24]         # 4 Ecken
+BALL   = 25                       # 1 Mittelpunkt
+PERSON = list(range(26, 37))      # 11 Gelenke (Kopf, Nacken, Hüfte, Arme, Beine)
+N_ALL  = 36
+GROUND = -179                     # Bühnenunterkante
+BALL_R = 15
+HEAD_R = 8
+
+BOX_PTS = [(130, 150), (180, 150), (180, 100), (130, 100)]
+BALL_PTS = [(-150, 120)]
+# Kopf, Nacken, Hüfte, EllbogenL, HandL, EllbogenR, HandR, KnieL, FußL, KnieR, FußR
+PERSON_PTS = [(60, 165), (60, 148), (60, 115), (42, 132), (36, 100),
+              (78, 132), (84, 100), (50, 82), (46, 52), (70, 82), (74, 52)]
+
+CONS = []   # (Punkt a, Punkt b, Ruhelänge)
+for i in range(1, N_ROPE):        # Seil: benachbarte Punkte
+    CONS.append((i, i + 1, 14))
+for a, b in [(0, 1), (1, 2), (2, 3), (3, 0)]:     # Box-Kanten
+    CONS.append((BOX[a], BOX[b], 50))
+for a, b in [(0, 2), (1, 3)]:                     # Box-Diagonalen (Versteifung)
+    CONS.append((BOX[a], BOX[b], 70.7))
+# Person: Kopf-Nacken, Nacken-Hüfte, Arme, Beine (+ Kopf-Hüfte zur Versteifung)
+for a, b, r in [(0, 1, 17), (1, 2, 33), (1, 3, 24), (3, 4, 33), (1, 5, 24),
+                (5, 6, 33), (2, 7, 34), (7, 8, 30), (2, 9, 34), (9, 10, 30),
+                (0, 2, 50)]:
+    CONS.append((PERSON[a], PERSON[b], r))
+
+SEGS = []   # (Punkt a, Punkt b) – gezeichnete Linien
+for i in range(1, N_ROPE):
+    SEGS.append((i, i + 1))
+for a, b in [(0, 1), (1, 2), (2, 3), (3, 0)]:
+    SEGS.append((BOX[a], BOX[b]))
+for a, b in [(0, 1), (1, 2), (1, 3), (3, 4), (1, 5), (5, 6), (2, 7), (7, 8), (2, 9), (9, 10)]:
+    SEGS.append((PERSON[a], PERSON[b]))
+N_ROPE_SEG = N_ROPE - 1                       # 19
+N_BOX_SEG = 4
 
 class B:
     def __init__(self):
@@ -32,6 +78,7 @@ class B:
     def b_(self, bid):  return [2, bid]              # Boolean-Block als Input
     def eq_(self, a, b): return self.op("operator_equals", a, b)
     def gt_(self, a, b): return self.op("operator_gt", a, b)
+    def lt_(self, a, b): return self.op("operator_lt", a, b)
     def and_(self, a, b): return self.add("operator_and", {"OPERAND1": self.b_(a), "OPERAND2": self.b_(b)})
     def mousedown(self): return self.add("sensing_mousedown")
     def N(self, v):     return [1, [4, str(v)]]
@@ -54,7 +101,10 @@ class B:
     def sub_(self, a, b): return self.op("operator_subtract", a, b)
     def mul_(self, a, b): return self.op("operator_multiply", a, b)
     def div_(self, a, b): return self.op("operator_divide", a, b)
-    def sqrt_(self, a):   return self.op("operator_mathop", a, fields={"OPERATOR": ["sqrt", None]})
+    def math_(self, name, a): return self.op("operator_mathop", a, fields={"OPERATOR": [name, None]})
+    def sqrt_(self, a):   return self.math_("sqrt", a)
+    def cos_(self, a):    return self.math_("cos", a)
+    def sin_(self, a):    return self.math_("sin", a)
     def item(self, name, idx): return self.add("data_itemoflist", {"INDEX": self._wrap(idx)}, {"LIST": [name, LIDS[name]]})
     def mouse(self, axis):     return self.add("sensing_mousex" if axis == "x" else "sensing_mousey")
 
@@ -83,6 +133,15 @@ def substack_of(parent, steps):
         append(op, ins, f)
     return [2, st["first"]]
 
+def setv(name, value_payload):
+    return ("data_setvariableto", {"VALUE": value_payload}, {"VARIABLE": [name, VIDS[name]]})
+
+def addto(name, value_payload):
+    return ("data_addtolist", {"ITEM": value_payload}, {"LIST": [name, LIDS[name]]})
+
+def repl(name, idx, value_payload):
+    return ("data_replaceitemoflist", {"INDEX": idx, "ITEM": value_payload}, {"LIST": [name, LIDS[name]]})
+
 # ============================================================
 # HAUPTSKRIPT: Fahne -> Setup -> Physics-Loop
 # ============================================================
@@ -91,90 +150,55 @@ s, _ = chain(flag)
 s("pen_clear")
 for name in LIDS:
     s("data_deletealloflist", None, {"LIST": [name, LIDS[name]]})
-s("data_setvariableto", {"VALUE": Bk.T("0")}, {"VARIABLE": ["i", VIDS["i"]]})
-s("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["Ziehen", VIDS["Ziehen"]]})
-s("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["alteZiehen", VIDS["alteZiehen"]]})
-s("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["greifIndex", VIDS["greifIndex"]]})
+s(*setv("i", Bk.N(0)))
+s(*setv("Ziehen", Bk.N(0)))
+s(*setv("alteZiehen", Bk.N(0)))
+s(*setv("greifIndex", Bk.N(0)))
 
-# --- Setup: 30 Punkte anlegen ---
-setup_steps = [
-    # Seil startet VERTIKAL haengend unter dem Anker (0, 180):
-    #   X = 0, Y = 180 - (i-1)*14  -> Ruheposition, kein Pendel-Schwung beim Start
-    ("data_addtolist",    {"ITEM": Bk.N(0)}, {"LIST": ["X", LIDS["X"]]}),
-    ("data_addtolist",    {"ITEM": Bk.e_num(Bk.sub_(Bk.N(180), Bk.mul_(Bk.sub_(Bk.V("i"), Bk.N(1)), Bk.N(14))))}, {"LIST": ["Y", LIDS["Y"]]}),
-    ("data_addtolist",    {"ITEM": Bk.N(0)}, {"LIST": ["alte X", LIDS["alte X"]]}),
-    ("data_addtolist",    {"ITEM": Bk.e_num(Bk.sub_(Bk.N(180), Bk.mul_(Bk.sub_(Bk.V("i"), Bk.N(1)), Bk.N(14))))}, {"LIST": ["alte Y", LIDS["alte Y"]]}),
+# --- Punkte anlegen ---
+# Seil: vertikal hängend unter dem Anker (0, 180) -> Ruheposition, kein Pendelschwung
+s("control_repeat", {"TIMES": Bk.N(N_ROPE), "SUBSTACK": substack_of(None, [
+    addto("X", Bk.N(0)),
+    addto("Y", Bk.e_num(Bk.sub_(Bk.N(180), Bk.mul_(Bk.V("i"), Bk.N(14))))),
+    addto("alte X", Bk.N(0)),
+    addto("alte Y", Bk.e_num(Bk.sub_(Bk.N(180), Bk.mul_(Bk.V("i"), Bk.N(14))))),
     ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
-]
-s("control_repeat", {"TIMES": Bk.N(20), "SUBSTACK": substack_of(None, setup_steps)})  # 20 Punkte = 19×14 = 266 px → hängt nicht bis zum Bühnenrand
+])})
+for x, y in BOX_PTS + BALL_PTS + PERSON_PTS:
+    s(*addto("X", Bk.N(x)))
+    s(*addto("Y", Bk.N(y)))
+    s(*addto("alte X", Bk.N(x)))
+    s(*addto("alte Y", Bk.N(y)))
 
-s("pen_setPenSizeTo", {"SIZE": Bk.N(4)})
-s("pen_setPenColorToColor", {"COLOR": [1, [9, "#e8c170"]]})
-
-# --- FOREVER ---
-integ_steps = [
-    ("data_setvariableto", {"VALUE": Bk.e_text(Bk.mul_(Bk.sub_(Bk.item("X", Bk.V("i")), Bk.item("alte X", Bk.V("i"))), Bk.N(0.985)))}, {"VARIABLE": ["vx", VIDS["vx"]]}),
-    ("data_setvariableto", {"VALUE": Bk.e_text(Bk.sub_(Bk.mul_(Bk.sub_(Bk.item("Y", Bk.V("i")), Bk.item("alte Y", Bk.V("i"))), Bk.N(0.985)), Bk.N(0.35)))}, {"VARIABLE": ["vy", VIDS["vy"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.V("i"), "ITEM": Bk.e_text(Bk.item("X", Bk.V("i")))}, {"LIST": ["alte X", LIDS["alte X"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.V("i"), "ITEM": Bk.e_text(Bk.item("Y", Bk.V("i")))}, {"LIST": ["alte Y", LIDS["alte Y"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.V("i"), "ITEM": Bk.e_text(Bk.add_(Bk.item("X", Bk.V("i")), Bk.V("vx")))}, {"LIST": ["X", LIDS["X"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.V("i"), "ITEM": Bk.e_text(Bk.add_(Bk.item("Y", Bk.V("i")), Bk.V("vy")))}, {"LIST": ["Y", LIDS["Y"]]}),
+# --- Constraint-Tabelle anlegen ---
+s(*setv("i", Bk.N(1)))
+s("control_repeat", {"TIMES": Bk.N(N_ROPE - 1), "SUBSTACK": substack_of(None, [
+    addto("CA", Bk.V("i")),
+    addto("CB", Bk.e_num(Bk.add_(Bk.V("i"), Bk.N(1)))),
+    addto("CR", Bk.N(14)),
     ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
-]
-integ_block = ("control_repeat",
-               {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
-                "SUBSTACK": substack_of(None, integ_steps)}, {})
+])})
+for a, b, r in CONS[N_ROPE - 1:]:
+    s(*addto("CA", Bk.N(a)))
+    s(*addto("CB", Bk.N(b)))
+    s(*addto("CR", Bk.N(r)))
 
-# Constraint-Innerloop (j von 1 bis Länge-1)
-def _dx(o): return Bk.sub_(Bk.item("X", Bk.add_(Bk.V("j"), Bk.N(1))), Bk.item("X", Bk.V("j")))
-def _dy(o): return Bk.sub_(Bk.item("Y", Bk.add_(Bk.V("j"), Bk.N(1))), Bk.item("Y", Bk.V("j")))
-_d    = lambda o: Bk.sqrt_(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.V("dx")), Bk.mul_(Bk.V("dy"), Bk.V("dy"))))
-_diff = lambda o: Bk.div_(Bk.sub_(Bk.V("d"), Bk.N(14)), Bk.mul_(Bk.add_(Bk.V("d"), Bk.N(0.001)), Bk.N(2)))
+# --- Zeichnen-Segmente anlegen ---
+s(*setv("i", Bk.N(1)))
+s("control_repeat", {"TIMES": Bk.N(N_ROPE_SEG), "SUBSTACK": substack_of(None, [
+    addto("ZA", Bk.V("i")),
+    addto("ZB", Bk.e_num(Bk.add_(Bk.V("i"), Bk.N(1)))),
+    ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
+])})
+for a, b in SEGS[N_ROPE_SEG:]:
+    s(*addto("ZA", Bk.N(a)))
+    s(*addto("ZB", Bk.N(b)))
 
-def _ix(o): return Bk.add_(Bk.V("j"), Bk.N(1))   # Index j+1
-cons_steps = [
-    ("data_setvariableto", {"VALUE": Bk.e_text(_dx(None))}, {"VARIABLE": ["dx", VIDS["dx"]]}),
-    ("data_setvariableto", {"VALUE": Bk.e_text(_dy(None))}, {"VARIABLE": ["dy", VIDS["dy"]]}),
-    ("data_setvariableto", {"VALUE": Bk.e_text(_d(None))},  {"VARIABLE": ["d",  VIDS["d"]]}),
-    ("data_setvariableto", {"VALUE": Bk.e_text(_diff(None))}, {"VARIABLE": ["diff", VIDS["diff"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.V("j"), "ITEM": Bk.e_text(Bk.add_(Bk.item("X", Bk.V("j")), Bk.mul_(Bk.V("dx"), Bk.V("diff"))))}, {"LIST": ["X", LIDS["X"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.V("j"), "ITEM": Bk.e_text(Bk.add_(Bk.item("Y", Bk.V("j")), Bk.mul_(Bk.V("dy"), Bk.V("diff"))))}, {"LIST": ["Y", LIDS["Y"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.e_num(_ix(None)), "ITEM": Bk.e_text(Bk.sub_(Bk.item("X", _ix(None)), Bk.mul_(Bk.V("dx"), Bk.V("diff"))))}, {"LIST": ["X", LIDS["X"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.e_num(_ix(None)), "ITEM": Bk.e_text(Bk.sub_(Bk.item("Y", _ix(None)), Bk.mul_(Bk.V("dy"), Bk.V("diff"))))}, {"LIST": ["Y", LIDS["Y"]]}),
-    ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["j", VIDS["j"]]}),
-]
-cons_inner = ("control_repeat",
-              {"TIMES": Bk.e_num(Bk.sub_(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]}), Bk.N(1))),
-               "SUBSTACK": substack_of(None, cons_steps)}, {})
-cons_iter_steps = [
-    ("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["j", VIDS["j"]]}),
-    cons_inner,
-    # Anker: Punkt 1 hängt IMMER oben in der Mitte (0, 180) – kein Ruck beim Loslassen
-    ("data_replaceitemoflist", {"INDEX": Bk.N(1), "ITEM": Bk.N(0)}, {"LIST": ["X", LIDS["X"]]}),
-    ("data_replaceitemoflist", {"INDEX": Bk.N(1), "ITEM": Bk.N(180)}, {"LIST": ["Y", LIDS["Y"]]}),
-    # Greif-Punkt an die Maus kleben (nur solange gezogen wird)
-    ("control_if",
-     {"CONDITION": [2, Bk.and_(Bk.eq_(Bk.V("Ziehen"), Bk.N(1)), Bk.gt_(Bk.V("greifIndex"), Bk.N(0)))],
-      "SUBSTACK": substack_of(None, [
-          ("data_replaceitemoflist", {"INDEX": Bk.V("greifIndex"), "ITEM": Bk.e_text(Bk.mouse("x"))}, {"LIST": ["X", LIDS["X"]]}),
-          ("data_replaceitemoflist", {"INDEX": Bk.V("greifIndex"), "ITEM": Bk.e_text(Bk.mouse("y"))}, {"LIST": ["Y", LIDS["Y"]]}),
-      ])}, None),
-]
-cons_block = ("control_repeat", {"TIMES": Bk.N(10), "SUBSTACK": substack_of(None, cons_iter_steps)}, {})
-
-draw_steps = [
-    ("motion_gotoxy", {"X": Bk.e_num(Bk.item("X", Bk.N(1))), "Y": Bk.e_num(Bk.item("Y", Bk.N(1)))}, None),
-    ("pen_penDown", None, None),
-    ("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["i", VIDS["i"]]}),
-    ("control_repeat", {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
-                        "SUBSTACK": substack_of(None, [
-                            ("motion_gotoxy", {"X": Bk.e_num(Bk.item("X", Bk.V("i"))), "Y": Bk.e_num(Bk.item("Y", Bk.V("i")))}, None),
-                            ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
-                        ])}, None),
-]
-# ---------- Custom-Block "Physik" (warp = ohne Bildschirmaktualisierung) ----------
+# ============================================================
+# Custom-Block "Physik" (warp = ohne Bildschirmaktualisierung)
 # Im Scratch-Normalmodus läuft "wiederhole" nur 1x pro Frame! Nur ein warp-Block
-# macht alle ~350 Iterationen atomar in einem Frame.
+# macht alle Iterationen atomar in einem Frame.
+# ============================================================
 PROC_CODE = "Physik"
 proto = Bk.add("procedures_prototype", shadow=True)
 Bk.d[proto]["mutation"] = {"tagName": "mutation", "children": [], "proccode": PROC_CODE,
@@ -183,46 +207,174 @@ Bk.d[proto]["mutation"] = {"tagName": "mutation", "children": [], "proccode": PR
 proc_def = Bk.add("procedures_definition", {"custom_block": [1, proto]}, top=True)
 Bk.d[proto]["parent"] = proc_def
 physik, _ = chain(proc_def)
+
 # 1) Ziehen = Maustaste gehalten?
 physik("control_if_else",
        {"CONDITION": [2, Bk.mousedown()],
-        "SUBSTACK": substack_of(None, [
-            ("data_setvariableto", {"VALUE": Bk.N(1)}, {"VARIABLE": ["Ziehen", VIDS["Ziehen"]]}),
-        ]),
-        "SUBSTACK2": substack_of(None, [
-            ("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["Ziehen", VIDS["Ziehen"]]}),
-        ])}, None)
-# 2) Steigende Flanke (0→1): nächstgelegenen Punkt greifen (nur in 60 px Reichweite)
+        "SUBSTACK": substack_of(None, [setv("Ziehen", Bk.N(1))]),
+        "SUBSTACK2": substack_of(None, [setv("Ziehen", Bk.N(0))])}, None)
+
+# 2) Steigende Flanke (0->1): nächstgelegenen Punkt greifen (nur in 60 px Reichweite)
 physik("control_if",
        {"CONDITION": [2, Bk.and_(Bk.eq_(Bk.V("Ziehen"), Bk.N(1)), Bk.eq_(Bk.V("alteZiehen"), Bk.N(0)))],
         "SUBSTACK": substack_of(None, [
-            ("data_setvariableto", {"VALUE": Bk.N(0)}, {"VARIABLE": ["greifIndex", VIDS["greifIndex"]]}),
-            ("data_setvariableto", {"VALUE": Bk.N(60)}, {"VARIABLE": ["greifDist", VIDS["greifDist"]]}),
-            ("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["i", VIDS["i"]]}),
+            setv("greifIndex", Bk.N(0)),
+            setv("greifDist", Bk.N(60)),
+            setv("i", Bk.T("1")),
             ("control_repeat",
              {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
               "SUBSTACK": substack_of(None, [
-                  ("data_setvariableto", {"VALUE": Bk.e_text(Bk.sub_(Bk.mouse("x"), Bk.item("X", Bk.V("i"))))}, {"VARIABLE": ["dx", VIDS["dx"]]}),
-                  ("data_setvariableto", {"VALUE": Bk.e_text(Bk.sub_(Bk.mouse("y"), Bk.item("Y", Bk.V("i"))))}, {"VARIABLE": ["dy", VIDS["dy"]]}),
-                  ("data_setvariableto", {"VALUE": Bk.e_text(Bk.sqrt_(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.V("dx")), Bk.mul_(Bk.V("dy"), Bk.V("dy")))))}, {"VARIABLE": ["d", VIDS["d"]]}),
+                  setv("dx", Bk.e_text(Bk.sub_(Bk.mouse("x"), Bk.item("X", Bk.V("i"))))),
+                  setv("dy", Bk.e_text(Bk.sub_(Bk.mouse("y"), Bk.item("Y", Bk.V("i"))))),
+                  setv("d", Bk.e_text(Bk.sqrt_(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.V("dx")), Bk.mul_(Bk.V("dy"), Bk.V("dy")))))),
                   ("control_if",
                    {"CONDITION": [2, Bk.gt_(Bk.V("greifDist"), Bk.V("d"))],
                     "SUBSTACK": substack_of(None, [
-                        ("data_setvariableto", {"VALUE": Bk.V("d")}, {"VARIABLE": ["greifDist", VIDS["greifDist"]]}),
-                        ("data_setvariableto", {"VALUE": Bk.V("i")}, {"VARIABLE": ["greifIndex", VIDS["greifIndex"]]}),
+                        setv("greifDist", Bk.V("d")),
+                        setv("greifIndex", Bk.V("i")),
                     ])}, None),
                   ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
               ])}, None),
         ])}, None)
+
 # 3) Flanke merken
-physik("data_setvariableto", {"VALUE": Bk.V("Ziehen")}, {"VARIABLE": ["alteZiehen", VIDS["alteZiehen"]]})
+physik(*setv("alteZiehen", Bk.V("Ziehen")))
 physik("pen_clear")
-physik("data_setvariableto", {"VALUE": Bk.T("1")}, {"VARIABLE": ["i", VIDS["i"]]})
-physik(*integ_block)
-physik(*cons_block)
-for op, ins, f in draw_steps:
-    physik(op, ins, f)
-physik("pen_penUp")   # Stift am Ende hoch, damit keine Linie zurück zur Maus/Anker-Startposition entsteht
+
+# 4) Integration (Verlet) über ALLE Punkte
+physik(*setv("i", Bk.T("1")))
+physik("control_repeat",
+       {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
+        "SUBSTACK": substack_of(None, [
+            setv("vx", Bk.e_text(Bk.mul_(Bk.sub_(Bk.item("X", Bk.V("i")), Bk.item("alte X", Bk.V("i"))), Bk.N(0.985)))),
+            setv("vy", Bk.e_text(Bk.sub_(Bk.mul_(Bk.sub_(Bk.item("Y", Bk.V("i")), Bk.item("alte Y", Bk.V("i"))), Bk.N(0.985)), Bk.N(0.35)))),
+            repl("alte X", Bk.V("i"), Bk.e_text(Bk.item("X", Bk.V("i")))),
+            repl("alte Y", Bk.V("i"), Bk.e_text(Bk.item("Y", Bk.V("i")))),
+            repl("X", Bk.V("i"), Bk.e_text(Bk.add_(Bk.item("X", Bk.V("i")), Bk.V("vx")))),
+            repl("Y", Bk.V("i"), Bk.e_text(Bk.add_(Bk.item("Y", Bk.V("i")), Bk.V("vy")))),
+            ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
+        ])}, None)
+
+# 5) Constraints: 10 Iterationen über die generische Constraint-Tabelle
+def cons_pass_steps():
+    return [
+        setv("ca", Bk.e_text(Bk.item("CA", Bk.V("k")))),
+        setv("cb", Bk.e_text(Bk.item("CB", Bk.V("k")))),
+        setv("cr", Bk.e_text(Bk.item("CR", Bk.V("k")))),
+        setv("dx", Bk.e_text(Bk.sub_(Bk.item("X", Bk.V("cb")), Bk.item("X", Bk.V("ca"))))),
+        setv("dy", Bk.e_text(Bk.sub_(Bk.item("Y", Bk.V("cb")), Bk.item("Y", Bk.V("ca"))))),
+        setv("d", Bk.e_text(Bk.sqrt_(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.V("dx")), Bk.mul_(Bk.V("dy"), Bk.V("dy")))))),
+        setv("diff", Bk.e_text(Bk.div_(Bk.sub_(Bk.V("d"), Bk.V("cr")), Bk.mul_(Bk.add_(Bk.V("d"), Bk.N(0.001)), Bk.N(2))))),
+        repl("X", Bk.V("ca"), Bk.e_text(Bk.add_(Bk.item("X", Bk.V("ca")), Bk.mul_(Bk.V("dx"), Bk.V("diff"))))),
+        repl("Y", Bk.V("ca"), Bk.e_text(Bk.add_(Bk.item("Y", Bk.V("ca")), Bk.mul_(Bk.V("dy"), Bk.V("diff"))))),
+        repl("X", Bk.V("cb"), Bk.e_text(Bk.sub_(Bk.item("X", Bk.V("cb")), Bk.mul_(Bk.V("dx"), Bk.V("diff"))))),
+        repl("Y", Bk.V("cb"), Bk.e_text(Bk.sub_(Bk.item("Y", Bk.V("cb")), Bk.mul_(Bk.V("dy"), Bk.V("diff"))))),
+        ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["k", VIDS["k"]]}),
+    ]
+
+cons_iter_steps = [
+    setv("k", Bk.T("1")),
+    ("control_repeat",
+     {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["CA", LIDS["CA"]]})),
+      "SUBSTACK": substack_of(None, cons_pass_steps())}, {}),
+    # Anker: Punkt 1 hängt IMMER oben in der Mitte (0, 180) – kein Ruck beim Loslassen
+    repl("X", Bk.N(1), Bk.N(0)),
+    repl("Y", Bk.N(1), Bk.N(180)),
+    # Gegriffener Punkt an die Maus kleben (nur solange gezogen wird)
+    ("control_if",
+     {"CONDITION": [2, Bk.and_(Bk.eq_(Bk.V("Ziehen"), Bk.N(1)), Bk.gt_(Bk.V("greifIndex"), Bk.N(0)))],
+      "SUBSTACK": substack_of(None, [
+          repl("X", Bk.V("greifIndex"), Bk.e_text(Bk.mouse("x"))),
+          repl("Y", Bk.V("greifIndex"), Bk.e_text(Bk.mouse("y"))),
+      ])}, None),
+]
+physik("control_repeat", {"TIMES": Bk.N(10), "SUBSTACK": substack_of(None, cons_iter_steps)}, {})
+
+# 6) Bodenkollision (alle Punkte): y >= -179, Reibung horizontal
+physik(*setv("i", Bk.T("1")))
+physik("control_repeat",
+       {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
+        "SUBSTACK": substack_of(None, [
+            ("control_if",
+             {"CONDITION": [2, Bk.lt_(Bk.item("Y", Bk.V("i")), Bk.N(GROUND))],
+              "SUBSTACK": substack_of(None, [
+                  repl("Y", Bk.V("i"), Bk.N(GROUND)),
+                  repl("alte Y", Bk.V("i"), Bk.N(GROUND)),
+                  # Reibung: 50 % der Horizontalgeschwindigkeit bleibt
+                  repl("alte X", Bk.V("i"),
+                       Bk.e_text(Bk.sub_(Bk.item("X", Bk.V("i")),
+                                         Bk.mul_(Bk.sub_(Bk.item("X", Bk.V("i")), Bk.item("alte X", Bk.V("i"))), Bk.N(0.5))))),
+              ])}, None),
+            ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
+        ])}, None)
+
+# 7) Ball: liegt mit Radius auf dem Boden und springt (Restitution 0.4)
+physik("control_if",
+       {"CONDITION": [2, Bk.lt_(Bk.item("Y", Bk.N(BALL)), Bk.N(GROUND + BALL_R))],
+        "SUBSTACK": substack_of(None, [
+            repl("Y", Bk.N(BALL), Bk.N(GROUND + BALL_R)),
+            repl("alte Y", Bk.N(BALL),
+                 Bk.e_text(Bk.add_(Bk.item("Y", Bk.N(BALL)),
+                                   Bk.mul_(Bk.sub_(Bk.item("Y", Bk.N(BALL)), Bk.item("alte Y", Bk.N(BALL))), Bk.N(0.4))))),
+            repl("alte X", Bk.N(BALL),
+                 Bk.e_text(Bk.sub_(Bk.item("X", Bk.N(BALL)),
+                                   Bk.mul_(Bk.sub_(Bk.item("X", Bk.N(BALL)), Bk.item("alte X", Bk.N(BALL))), Bk.N(0.7))))),
+        ])}, None)
+
+# 8) Zeichnen: Seil (gold), Box (braun), Person (blau) + Kreise (Ball, Kopf)
+def draw_seg_loop(k_start, count, color, size):
+    steps = [
+        ("pen_setPenSizeTo", {"SIZE": Bk.N(size)}, None),
+        ("pen_setPenColorToColor", {"COLOR": [1, [9, color]]}, None),
+        setv("k", Bk.N(k_start)),
+        ("control_repeat",
+         {"TIMES": Bk.N(count),
+          "SUBSTACK": substack_of(None, [
+              setv("za", Bk.e_text(Bk.item("ZA", Bk.V("k")))),
+              setv("zb", Bk.e_text(Bk.item("ZB", Bk.V("k")))),
+              ("motion_gotoxy", {"X": Bk.e_num(Bk.item("X", Bk.V("za"))), "Y": Bk.e_num(Bk.item("Y", Bk.V("za")))}, None),
+              ("pen_penDown", None, None),
+              ("motion_gotoxy", {"X": Bk.e_num(Bk.item("X", Bk.V("zb"))), "Y": Bk.e_num(Bk.item("Y", Bk.V("zb")))}, None),
+              ("pen_penUp", None, None),
+              ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["k", VIDS["k"]]}),
+          ])}, None),
+    ]
+    return steps
+
+def circle(cx_fn, cy_fn, r, color):
+    """Zeichnet einen 12-Eck-Kreis. cx_fn/cy_fn liefern item()-Block-IDs für den Mittelpunkt."""
+    steps = [
+        ("pen_setPenSizeTo", {"SIZE": Bk.N(3)}, None),
+        ("pen_setPenColorToColor", {"COLOR": [1, [9, color]]}, None),
+        ("pen_penUp", None, None),
+        ("motion_gotoxy",
+         {"X": Bk.e_num(Bk.add_(cx_fn(), Bk.N(r))), "Y": Bk.e_num(cy_fn())}, None),
+        ("pen_penDown", None, None),
+        setv("m", Bk.N(1)),
+        ("control_repeat",
+         {"TIMES": Bk.N(12),
+          "SUBSTACK": substack_of(None, [
+              setv("ang", Bk.e_text(Bk.mul_(Bk.V("m"), Bk.N(30)))),
+              ("motion_gotoxy",
+               {"X": Bk.e_num(Bk.add_(cx_fn(), Bk.mul_(Bk.N(r), Bk.cos_(Bk.V("ang"))))),
+                "Y": Bk.e_num(Bk.add_(cy_fn(), Bk.mul_(Bk.N(r), Bk.sin_(Bk.V("ang")))))}, None),
+              ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["m", VIDS["m"]]}),
+          ])}, None),
+        ("pen_penUp", None, None),
+    ]
+    return steps
+
+for st in draw_seg_loop(1, N_ROPE_SEG, "#e8c170", 4):
+    physik(*st)
+for st in draw_seg_loop(N_ROPE_SEG + 1, N_BOX_SEG, "#b5651d", 6):
+    physik(*st)
+for st in draw_seg_loop(N_ROPE_SEG + N_BOX_SEG + 1, len(SEGS) - N_ROPE_SEG - N_BOX_SEG, "#4a90d9", 5):
+    physik(*st)
+for st in circle(lambda: Bk.item("X", Bk.N(BALL)), lambda: Bk.item("Y", Bk.N(BALL)), BALL_R, "#ff5252"):
+    physik(*st)
+for st in circle(lambda: Bk.item("X", Bk.N(PERSON[0])), lambda: Bk.item("Y", Bk.N(PERSON[0])), HEAD_R, "#4a90d9"):
+    physik(*st)
+physik("pen_penUp")   # Stift am Ende hoch, damit keine Linie zur Startposition entsteht
 
 # Forever-Loop ruft genau diesen Custom-Block auf
 fc, _ = chain(None)
@@ -268,7 +420,7 @@ stage = {
     "textToSpeechLanguage": None,
 }
 sprite = {
-    "isStage": False, "name": "Seil", "variables": {}, "lists": {}, "broadcasts": {},
+    "isStage": False, "name": "Physik", "variables": {}, "lists": {}, "broadcasts": {},
     "blocks": Bk.d, "comments": {}, "currentCostume": 0,
     "costumes": [costume("Anker", sp_md5, [8, 8])], "sounds": [], "volume": 100,
     "layerOrder": 1, "visible": True, "x": 0, "y": 0, "size": 100, "direction": 90,
