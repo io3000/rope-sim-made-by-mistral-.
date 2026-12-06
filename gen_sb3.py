@@ -9,22 +9,24 @@ import json, hashlib, zipfile
 
 # ---------- IDs für Variablen & Listen ----------
 VIDS = {n: f"var_{n}" for n in ["i", "j", "k", "m", "vx", "vy", "dx", "dy", "d", "diff",
-                                "ang", "ca", "cb", "cr", "za", "zb",
+                                "ang", "ca", "cb", "cr", "za", "zb", "bcx", "bcy", "len2", "marg", "w",
+                                "seilIdx", "klebA", "klebB", "klebIdx",
                                 "Ziehen", "alteZiehen", "greifIndex", "greifDist"]}
 LIDS = {n: f"list_{n}" for n in ["X", "Y", "alte X", "alte Y", "CA", "CB", "CR", "ZA", "ZB"]}
 
 # ---------- Objekt-Layout (Punkt-Indizes) ----------
 N_ROPE = 20                       # Punkte 1..20 (Punkt 1 = Anker oben Mitte)
 BOX    = [21, 22, 23, 24]         # 4 Ecken
-BALL   = 25                       # 1 Mittelpunkt
+BALL   = 25                       # Ball-Mittelpunkt
 PERSON = list(range(26, 37))      # 11 Gelenke (Kopf, Nacken, Hüfte, Arme, Beine)
-N_ALL  = 36
+BALL_RIM = 37                     # Ball-Randpunkt ("Speiche") -> macht Rotation sichtbar
+N_ALL  = 37
 GROUND = -179                     # Bühnenunterkante
 BALL_R = 15
 HEAD_R = 8
 
 BOX_PTS = [(130, 150), (180, 150), (180, 100), (130, 100)]
-BALL_PTS = [(-150, 120)]
+BALL_PTS = [(-150, 120), (-150, 105)]   # Mitte + Randpunkt (Speiche zeigt nach oben)
 # Kopf, Nacken, Hüfte, EllbogenL, HandL, EllbogenR, HandR, KnieL, FußL, KnieR, FußR
 PERSON_PTS = [(60, 165), (60, 148), (60, 115), (42, 132), (36, 100),
               (78, 132), (84, 100), (50, 82), (46, 52), (70, 82), (74, 52)]
@@ -41,6 +43,7 @@ for a, b, r in [(0, 1, 17), (1, 2, 33), (1, 3, 24), (3, 4, 33), (1, 5, 24),
                 (5, 6, 33), (2, 7, 34), (7, 8, 30), (2, 9, 34), (9, 10, 30),
                 (0, 2, 50)]:
     CONS.append((PERSON[a], PERSON[b], r))
+CONS.append((BALL, BALL_RIM, BALL_R))            # Ball-Speiche (Mitte-Rand) -> Rollen
 
 SEGS = []   # (Punkt a, Punkt b) – gezeichnete Linien
 for i in range(1, N_ROPE):
@@ -81,6 +84,10 @@ class B:
     def lt_(self, a, b): return self.op("operator_lt", a, b)
     def and_(self, a, b): return self.add("operator_and", {"OPERAND1": self.b_(a), "OPERAND2": self.b_(b)})
     def mousedown(self): return self.add("sensing_mousedown")
+    def or_(self, a, b):  return self.add("operator_or", {"OPERAND1": self.b_(a), "OPERAND2": self.b_(b)})
+    def not_(self, a):    return self.add("operator_not", {"OPERAND": self.b_(a)})
+    def timer(self):     return self.add("sensing_timer")
+    def abs_(self, a):   return self.math_("abs", a)
     def N(self, v):     return [1, [4, str(v)]]
     def T(self, v):     return [1, [10, str(v)]]
     def _wrap(self, v):
@@ -154,6 +161,10 @@ s(*setv("i", Bk.N(0)))
 s(*setv("Ziehen", Bk.N(0)))
 s(*setv("alteZiehen", Bk.N(0)))
 s(*setv("greifIndex", Bk.N(0)))
+s(*setv("klebA", Bk.N(0)))
+s(*setv("klebB", Bk.N(0)))
+s(*setv("klebIdx", Bk.N(0)))
+s("sensing_resettimer")        # Doppelklick-Erkennung startet sauber
 
 # --- Punkte anlegen ---
 # Seil: vertikal hängend unter dem Anker (0, 180) -> Ruheposition, kein Pendelschwung
@@ -235,6 +246,64 @@ physik("control_if",
                     ])}, None),
                   ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
               ])}, None),
+            # ---- DOPPELKLICK: Objekt-Punkt am Seil festmachen / lösen ----
+            # Zwei Klicks innerhalb von 0,35 s. Beim festhalten eines Objekt-Punkts
+            # (greifIndex > 20) in Seilnähe wird eine neue Constraint eingefügt.
+            ("control_if_else",
+             {"CONDITION": [2, Bk.lt_(Bk.timer(), Bk.N(0.35))],
+              "SUBSTACK": substack_of(None, [
+                  ("control_if_else",
+                   {"CONDITION": [2, Bk.and_(Bk.gt_(Bk.V("klebB"), Bk.N(0)),
+                                             Bk.or_(Bk.eq_(Bk.V("greifIndex"), Bk.V("klebB")),
+                                                    Bk.eq_(Bk.V("greifIndex"), Bk.V("klebA"))))],
+                    "SUBSTACK": substack_of(None, [          # LÖSEN
+                        ("data_deleteoflist", {"INDEX": Bk.V("klebIdx")}, {"LIST": ["CA", LIDS["CA"]]}),
+                        ("data_deleteoflist", {"INDEX": Bk.V("klebIdx")}, {"LIST": ["CB", LIDS["CB"]]}),
+                        ("data_deleteoflist", {"INDEX": Bk.V("klebIdx")}, {"LIST": ["CR", LIDS["CR"]]}),
+                        ("data_deleteoflist", {"INDEX": Bk.N(34)}, {"LIST": ["ZA", LIDS["ZA"]]}),
+                        ("data_deleteoflist", {"INDEX": Bk.N(34)}, {"LIST": ["ZB", LIDS["ZB"]]}),
+                        setv("klebA", Bk.N(0)),
+                        setv("klebB", Bk.N(0)),
+                    ]),
+                    "SUBSTACK2": substack_of(None, [          # FESTMACHEN
+                        ("control_if",
+                         {"CONDITION": [2, Bk.and_(Bk.gt_(Bk.V("greifIndex"), Bk.N(20)), Bk.eq_(Bk.V("klebB"), Bk.N(0)))],
+                          "SUBSTACK": substack_of(None, [
+                              setv("seilIdx", Bk.N(0)),
+                              setv("greifDist", Bk.N(50)),
+                              setv("i", Bk.T("1")),
+                              ("control_repeat",
+                               {"TIMES": Bk.N(N_ROPE),
+                                "SUBSTACK": substack_of(None, [
+                                    setv("dx", Bk.e_text(Bk.sub_(Bk.mouse("x"), Bk.item("X", Bk.V("i"))))),
+                                    setv("dy", Bk.e_text(Bk.sub_(Bk.mouse("y"), Bk.item("Y", Bk.V("i"))))),
+                                    setv("d", Bk.e_text(Bk.sqrt_(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.V("dx")), Bk.mul_(Bk.V("dy"), Bk.V("dy")))))),
+                                    ("control_if",
+                                     {"CONDITION": [2, Bk.gt_(Bk.V("greifDist"), Bk.V("d"))],
+                                      "SUBSTACK": substack_of(None, [
+                                          setv("greifDist", Bk.V("d")),
+                                          setv("seilIdx", Bk.V("i")),
+                                      ])}, None),
+                                    ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
+                                ])}, None),
+                              ("control_if",
+                               {"CONDITION": [2, Bk.gt_(Bk.V("seilIdx"), Bk.N(0))],
+                                "SUBSTACK": substack_of(None, (lambda sx, sy: [
+                                    addto("CA", Bk.V("seilIdx")),
+                                    addto("CB", Bk.V("greifIndex")),
+                                    addto("CR", Bk.e_num(Bk.sqrt_(Bk.add_(Bk.mul_(sx, sx), Bk.mul_(sy, sy))))),
+                                    setv("klebIdx", Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["CA", LIDS["CA"]]}))),
+                                    setv("klebA", Bk.V("seilIdx")),
+                                    setv("klebB", Bk.V("greifIndex")),
+                                    addto("ZA", Bk.V("seilIdx")),
+                                    addto("ZB", Bk.V("greifIndex")),
+                                ])(Bk.sub_(Bk.item("X", Bk.V("seilIdx")), Bk.item("X", Bk.V("greifIndex"))),
+                                   Bk.sub_(Bk.item("Y", Bk.V("seilIdx")), Bk.item("Y", Bk.V("greifIndex")))))}, None),
+                          ])}, None),
+                    ])}, None),
+              ]),
+              "SUBSTACK2": substack_of(None, [])}, None),
+            ("sensing_resettimer", None, None),
         ])}, None)
 
 # 3) Flanke merken
@@ -248,6 +317,9 @@ physik("control_repeat",
         "SUBSTACK": substack_of(None, [
             setv("vx", Bk.e_text(Bk.mul_(Bk.sub_(Bk.item("X", Bk.V("i")), Bk.item("alte X", Bk.V("i"))), Bk.N(0.985)))),
             setv("vy", Bk.e_text(Bk.sub_(Bk.mul_(Bk.sub_(Bk.item("Y", Bk.V("i")), Bk.item("alte Y", Bk.V("i"))), Bk.N(0.985)), Bk.N(0.35)))),
+            # Terminale Fallgeschwindigkeit (verhindert Tunneln durch Box-Kanten)
+            ("control_if", {"CONDITION": [2, Bk.lt_(Bk.V("vy"), Bk.N(-10))],
+                            "SUBSTACK": substack_of(None, [setv("vy", Bk.N(-10))])}, None),
             repl("alte X", Bk.V("i"), Bk.e_text(Bk.item("X", Bk.V("i")))),
             repl("alte Y", Bk.V("i"), Bk.e_text(Bk.item("Y", Bk.V("i")))),
             repl("X", Bk.V("i"), Bk.e_text(Bk.add_(Bk.item("X", Bk.V("i")), Bk.V("vx")))),
@@ -290,13 +362,119 @@ cons_iter_steps = [
 ]
 physik("control_repeat", {"TIMES": Bk.N(10), "SUBSTACK": substack_of(None, cons_iter_steps)}, {})
 
+# Helfer für die Kollisions-Mathe (vermeiden Klammer-Nester im Generator)
+def _len2_of(a, b):
+    """|v|^2 + 0.001 als e_text-Payload."""
+    return Bk.e_text(Bk.add_(Bk.add_(Bk.mul_(a, a), Bk.mul_(b, b)), Bk.N(0.001)))
+
+def _proj_t(ix, iy, ax, ay, vx, vy, len2v):
+    """Projektionsparameter t = dot(p-a, v)/|v|^2 als e_text-Payload."""
+    return Bk.e_text(Bk.div_(Bk.add_(Bk.mul_(Bk.sub_(ix, ax), vx), Bk.mul_(Bk.sub_(iy, ay), vy)), len2v))
+
+# 5b) Objekt-Kollisionen: alle Punkte vs. Ball-Kreis und Box-Kanten
+#     -> Person/Seil können auf Box und Ball liegen, Box kann auf dem Ball liegen
+# Box-Mitte vorgerechnen (Ecken 21 und 23 sind gegenüberliegend)
+physik(*setv("bcx", Bk.e_text(Bk.div_(Bk.add_(Bk.item("X", Bk.N(21)), Bk.item("X", Bk.N(23))), Bk.N(2)))))
+physik(*setv("bcy", Bk.e_text(Bk.div_(Bk.add_(Bk.item("Y", Bk.N(21)), Bk.item("Y", Bk.N(23))), Bk.N(2)))))
+physik(*setv("i", Bk.T("1")))
+physik("control_repeat",
+       {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
+        "SUBSTACK": substack_of(None, [
+            # --- Kreis-Kollision (Ball): alle Punkte außer Ball-Mitte (25) und Rand (37)
+            ("control_if",
+             {"CONDITION": [2, Bk.not_(Bk.or_(Bk.eq_(Bk.V("i"), Bk.N(BALL)), Bk.eq_(Bk.V("i"), Bk.N(BALL_RIM))))],
+              "SUBSTACK": substack_of(None, [
+                  setv("dx", Bk.e_text(Bk.sub_(Bk.item("X", Bk.V("i")), Bk.item("X", Bk.N(BALL))))),
+                  setv("dy", Bk.e_text(Bk.sub_(Bk.item("Y", Bk.V("i")), Bk.item("Y", Bk.N(BALL))))),
+                  setv("d", Bk.e_text(Bk.sqrt_(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.V("dx")), Bk.mul_(Bk.V("dy"), Bk.V("dy")))))) ,
+                  ("control_if",
+                   {"CONDITION": [2, Bk.lt_(Bk.V("d"), Bk.N(BALL_R + 2))],
+                    "SUBSTACK": substack_of(None, [
+                        repl("X", Bk.V("i"),
+                             Bk.e_text(Bk.add_(Bk.item("X", Bk.N(BALL)),
+                                               Bk.mul_(Bk.div_(Bk.V("dx"), Bk.add_(Bk.V("d"), Bk.N(0.001))), Bk.N(BALL_R + 2))))),
+                        repl("Y", Bk.V("i"),
+                             Bk.e_text(Bk.add_(Bk.item("Y", Bk.N(BALL)),
+                                               Bk.mul_(Bk.div_(Bk.V("dy"), Bk.add_(Bk.V("d"), Bk.N(0.001))), Bk.N(BALL_R + 2))))),
+                    ])}, None),
+              ])}, None),
+            # --- Box-Kanten-Kollision: nur Punkte nahe der Box, nicht die Box-Ecken selbst
+            ("control_if",
+             {"CONDITION": [2, Bk.and_(
+                  Bk.and_(Bk.lt_(Bk.abs_(Bk.sub_(Bk.item("X", Bk.V("i")), Bk.V("bcx"))), Bk.N(80)),
+                          Bk.lt_(Bk.abs_(Bk.sub_(Bk.item("Y", Bk.V("i")), Bk.V("bcy"))), Bk.N(80))),
+                  Bk.or_(Bk.lt_(Bk.V("i"), Bk.N(21)), Bk.gt_(Bk.V("i"), Bk.N(24))))],
+              "SUBSTACK": substack_of(None, [
+                  # Marge: Ball-Mitte (25) braucht den Ball-Radius Abstand, sonst sinkt er in die Box
+                  ("control_if_else",
+                   {"CONDITION": [2, Bk.eq_(Bk.V("i"), Bk.N(BALL))],
+                    "SUBSTACK": substack_of(None, [setv("marg", Bk.N(BALL_R + 1))]),
+                    "SUBSTACK2": substack_of(None, [setv("marg", Bk.N(10))])}, None),
+                  setv("k", Bk.N(20)),          # Box-Kanten = Constraints 20..23
+                  ("control_repeat",
+                   {"TIMES": Bk.N(N_BOX_SEG),
+                    "SUBSTACK": substack_of(None, [
+                        setv("ca", Bk.e_text(Bk.item("CA", Bk.V("k")))),
+                        setv("cb", Bk.e_text(Bk.item("CB", Bk.V("k")))),
+                        setv("vx", Bk.e_text(Bk.sub_(Bk.item("X", Bk.V("cb")), Bk.item("X", Bk.V("ca"))))),
+                        setv("vy", Bk.e_text(Bk.sub_(Bk.item("Y", Bk.V("cb")), Bk.item("Y", Bk.V("ca"))))),
+                        setv("len2", _len2_of(Bk.V("vx"), Bk.V("vy"))),
+                        # Projektionsparameter t auf der Kante, geclampt auf 0..1
+                        setv("ang", _proj_t(Bk.item("X", Bk.V("i")), Bk.item("Y", Bk.V("i")),
+                                            Bk.item("X", Bk.V("ca")), Bk.item("Y", Bk.V("ca")),
+                                            Bk.V("vx"), Bk.V("vy"), Bk.V("len2"))),
+                        ("control_if", {"CONDITION": [2, Bk.lt_(Bk.V("ang"), Bk.N(0))],
+                                        "SUBSTACK": substack_of(None, [setv("ang", Bk.N(0))])}, None),
+                        ("control_if", {"CONDITION": [2, Bk.gt_(Bk.V("ang"), Bk.N(1))],
+                                        "SUBSTACK": substack_of(None, [setv("ang", Bk.N(1))])}, None),
+                        # nächster Punkt auf der Kante
+                        setv("za", Bk.e_text(Bk.add_(Bk.item("X", Bk.V("ca")), Bk.mul_(Bk.V("ang"), Bk.V("vx"))))),
+                        setv("zb", Bk.e_text(Bk.add_(Bk.item("Y", Bk.V("ca")), Bk.mul_(Bk.V("ang"), Bk.V("vy"))))),
+                        setv("dx", Bk.e_text(Bk.sub_(Bk.item("X", Bk.V("i")), Bk.V("za")))),
+                        setv("dy", Bk.e_text(Bk.sub_(Bk.item("Y", Bk.V("i")), Bk.V("zb")))),
+                        setv("d", Bk.e_text(Bk.sqrt_(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.V("dx")), Bk.mul_(Bk.V("dy"), Bk.V("dy")))))),
+                        ("control_if",
+                         {"CONDITION": [2, Bk.lt_(Bk.V("d"), Bk.V("marg"))],
+                          "SUBSTACK": substack_of(None, [
+                              repl("X", Bk.V("i"),
+                                   Bk.e_text(Bk.add_(Bk.V("za"), Bk.mul_(Bk.div_(Bk.V("dx"), Bk.add_(Bk.V("d"), Bk.N(0.001))), Bk.V("marg"))))),
+                              repl("Y", Bk.V("i"),
+                                   Bk.e_text(Bk.add_(Bk.V("zb"), Bk.mul_(Bk.div_(Bk.V("dy"), Bk.add_(Bk.V("d"), Bk.N(0.001))), Bk.V("marg"))))),
+                          ])}, None),
+                        ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["k", VIDS["k"]]}),
+                    ])}, None),
+              ])}, None),
+            ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["i", VIDS["i"]]}),
+        ])}, None)
+
+# 6a) Ball-Rotation (kinematisch):
+#     Am Boden: Rollbedingung  w = -Weg / Radius  -> Speiche dreht exakt mit dem Weg
+#     In der Luft: letzte Drehgeschwindigkeit bleibt erhalten (Wurfdrall)
+physik("control_if",
+       {"CONDITION": [2, Bk.lt_(Bk.item("Y", Bk.N(BALL)), Bk.N(GROUND + BALL_R + 0.5))],
+        "SUBSTACK": substack_of(None, [
+            setv("w", Bk.e_text(Bk.mul_(Bk.div_(Bk.sub_(Bk.item("X", Bk.N(BALL)), Bk.item("alte X", Bk.N(BALL))),
+                                                Bk.N(BALL_R)), Bk.N(-57.2958)))),
+            # Rollwiderstand: Ball wird am Boden langsam abgebremst
+            repl("alte X", Bk.N(BALL),
+                 Bk.e_text(Bk.sub_(Bk.item("X", Bk.N(BALL)),
+                                   Bk.mul_(Bk.sub_(Bk.item("X", Bk.N(BALL)), Bk.item("alte X", Bk.N(BALL))), Bk.N(0.97))))),
+        ])}, None)
+# Speiche um die Ball-Mitte rotieren (Erhalt der Drehung auch beim Fliegen)
+physik(*setv("dx", Bk.e_text(Bk.sub_(Bk.item("X", Bk.N(BALL_RIM)), Bk.item("X", Bk.N(BALL))))))
+physik(*setv("dy", Bk.e_text(Bk.sub_(Bk.item("Y", Bk.N(BALL_RIM)), Bk.item("Y", Bk.N(BALL))))))
+physik(*setv("za", Bk.e_text(Bk.sub_(Bk.mul_(Bk.V("dx"), Bk.cos_(Bk.V("w"))), Bk.mul_(Bk.V("dy"), Bk.sin_(Bk.V("w")))))))
+physik(*setv("zb", Bk.e_text(Bk.add_(Bk.mul_(Bk.V("dx"), Bk.sin_(Bk.V("w"))), Bk.mul_(Bk.V("dy"), Bk.cos_(Bk.V("w")))))))
+physik(*repl("X", Bk.N(BALL_RIM), Bk.e_text(Bk.add_(Bk.item("X", Bk.N(BALL)), Bk.V("za")))))
+physik(*repl("Y", Bk.N(BALL_RIM), Bk.e_text(Bk.add_(Bk.item("Y", Bk.N(BALL)), Bk.V("zb")))))
+
 # 6) Bodenkollision (alle Punkte): y >= -179, Reibung horizontal
 physik(*setv("i", Bk.T("1")))
 physik("control_repeat",
        {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
         "SUBSTACK": substack_of(None, [
             ("control_if",
-             {"CONDITION": [2, Bk.lt_(Bk.item("Y", Bk.V("i")), Bk.N(GROUND))],
+             {"CONDITION": [2, Bk.lt_(Bk.item("Y", Bk.V("i")), Bk.N(GROUND + 0.5))],
               "SUBSTACK": substack_of(None, [
                   repl("Y", Bk.V("i"), Bk.N(GROUND)),
                   repl("alte Y", Bk.V("i"), Bk.N(GROUND)),
@@ -309,6 +487,8 @@ physik("control_repeat",
         ])}, None)
 
 # 7) Ball: liegt mit Radius auf dem Boden und springt (Restitution 0.4)
+#    KEINE horizontale Reibung an der Mitte - sonst rollt der Ball nicht!
+#    (Rollwiderstand entsteht stattdessen ueber die Reibung am Randpunkt)
 physik("control_if",
        {"CONDITION": [2, Bk.lt_(Bk.item("Y", Bk.N(BALL)), Bk.N(GROUND + BALL_R))],
         "SUBSTACK": substack_of(None, [
@@ -316,9 +496,6 @@ physik("control_if",
             repl("alte Y", Bk.N(BALL),
                  Bk.e_text(Bk.add_(Bk.item("Y", Bk.N(BALL)),
                                    Bk.mul_(Bk.sub_(Bk.item("Y", Bk.N(BALL)), Bk.item("alte Y", Bk.N(BALL))), Bk.N(0.4))))),
-            repl("alte X", Bk.N(BALL),
-                 Bk.e_text(Bk.sub_(Bk.item("X", Bk.N(BALL)),
-                                   Bk.mul_(Bk.sub_(Bk.item("X", Bk.N(BALL)), Bk.item("alte X", Bk.N(BALL))), Bk.N(0.7))))),
         ])}, None)
 
 # 8) Zeichnen: Seil (gold), Box (braun), Person (blau) + Kreise (Ball, Kopf)
@@ -372,7 +549,35 @@ for st in draw_seg_loop(N_ROPE_SEG + N_BOX_SEG + 1, len(SEGS) - N_ROPE_SEG - N_B
     physik(*st)
 for st in circle(lambda: Bk.item("X", Bk.N(BALL)), lambda: Bk.item("Y", Bk.N(BALL)), BALL_R, "#ff5252"):
     physik(*st)
+# Ball-Speiche: Linie Mitte -> Randpunkt, macht die Rotation sichtbar (Rollen!)
+for st in [
+    ("pen_setPenSizeTo", {"SIZE": Bk.N(3)}, None),
+    ("pen_setPenColorToColor", {"COLOR": [1, [9, "#ff8888"]]}, None),
+    ("motion_gotoxy", {"X": Bk.e_num(Bk.item("X", Bk.N(BALL))), "Y": Bk.e_num(Bk.item("Y", Bk.N(BALL)))}, None),
+    ("pen_penDown", None, None),
+    ("motion_gotoxy", {"X": Bk.e_num(Bk.item("X", Bk.N(BALL_RIM))), "Y": Bk.e_num(Bk.item("Y", Bk.N(BALL_RIM)))}, None),
+    ("pen_penUp", None, None),
+]:
+    physik(*st)
 for st in circle(lambda: Bk.item("X", Bk.N(PERSON[0])), lambda: Bk.item("Y", Bk.N(PERSON[0])), HEAD_R, "#4a90d9"):
+    physik(*st)
+# Geklebte Verbindung (Seil <-> Objekt) zeichnen: Segment 34.. (nur wenn vorhanden)
+for st in [
+    ("pen_setPenSizeTo", {"SIZE": Bk.N(3)}, None),
+    ("pen_setPenColorToColor", {"COLOR": [1, [9, "#9aa0a6"]]}, None),
+    setv("k", Bk.N(34)),
+    ("control_repeat",
+     {"TIMES": Bk.e_num(Bk.sub_(Bk.add("data_lengthoflist", None, {"LIST": ["ZA", LIDS["ZA"]]}), Bk.N(33))),
+      "SUBSTACK": substack_of(None, [
+          setv("za", Bk.e_text(Bk.item("ZA", Bk.V("k")))),
+          setv("zb", Bk.e_text(Bk.item("ZB", Bk.V("k")))),
+          ("motion_gotoxy", {"X": Bk.e_num(Bk.item("X", Bk.V("za"))), "Y": Bk.e_num(Bk.item("Y", Bk.V("za")))}, None),
+          ("pen_penDown", None, None),
+          ("motion_gotoxy", {"X": Bk.e_num(Bk.item("X", Bk.V("zb"))), "Y": Bk.e_num(Bk.item("Y", Bk.V("zb")))}, None),
+          ("pen_penUp", None, None),
+          ("data_changevariableby", {"VALUE": Bk.N(1)}, {"VARIABLE": ["k", VIDS["k"]]}),
+      ])}, None),
+]:
     physik(*st)
 physik("pen_penUp")   # Stift am Ende hoch, damit keine Linie zur Startposition entsteht
 
@@ -437,6 +642,10 @@ monitors = [
      "params": {"VARIABLE": "Ziehen", "VARIABLE_ID": "var_Ziehen"}, "spriteName": None,
      "value": 0, "width": 0, "height": 0, "x": 5, "y": 160, "visible": True,
      "sliderMin": 0, "sliderMax": 1, "isDiscrete": True},
+    {"id": "var_klebB", "mode": "default", "opcode": "data_variable",
+     "params": {"VARIABLE": "klebB", "VARIABLE_ID": "var_klebB"}, "spriteName": None,
+     "value": 0, "width": 0, "height": 0, "x": 5, "y": 185, "visible": True,
+     "sliderMin": 0, "sliderMax": 100, "isDiscrete": True},
 ]
 project = {
     "targets": [stage, sprite],

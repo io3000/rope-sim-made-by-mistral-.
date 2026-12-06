@@ -27,10 +27,12 @@ python3 rope_sim.py   # erzeugt seil.gif (240 Frames, schwingender Anker)
 - **Objekte (alle greifbar – Maustaste in 60 px Reichweite drücken, ziehen, loslassen):**
   - ⚪ **Seil** (gold): 20 Punkte, hängt am Anker und schwingt
   - 🟫 **Box** (braun): 4 Ecken + Diagonalen-Versteifung – kippt und dreht sich physikalisch korrekt
-  - 🔴 **Ball** (rot): springt mit Restitution 0,4 auf dem Boden
+  - 🔴 **Ball** (rot): springt mit Restitution 0,4 auf dem Boden und **rollt** – wirf ihn weg und er dreht auf dem Boden entlang (Rollbedingung v = ω·r, mit sichtbarer Speiche); Wurfdrall bleibt in der Luft erhalten
   - 🟦 **Person** (blau): klotzige Ragdoll-Figur aus 11 Gelenken – zusammenziehen, schleudern, fallen lassen
-- **Physik (identisch zu rope_sim.py):** 36 Punkte in den Listen `X`, `Y`, `alte X`, `alte Y`, generische Constraint-Tabelle (`CA`/`CB`/`CR` = Punkt a, Punkt b, Ruhelänge), Schwerkraft −0,35/Frame, Dämpfung 0,985, 10 Constraint-Iterationen, Bodenkollision mit Reibung
-- **Angepasst für Scratch:** y-Achse invertiert (Scratch: +y = oben), Punkt 1 (Seilanker) ist fest oben in der Mitte verankert, gegriffener Punkt folgt der Maus, Variable `Ziehen` = 1 beim Ziehen
+- **Doppelklick = am Seil festmachen/lösen:** Doppelklick (< 0,35 s zwischen den Klicks) auf ein Objekt in der Nähe des Seils verbindet den nächsten Seilpunkt fest damit (graue Verbindungslinie) – so kann die Person an der Hand am Seil hängen oder die Box am Seil baumeln. Erneuter Doppelklick auf dieselbe Verbindung löst sie.
+- **Objekte reagieren aufeinander:** Person und Ball können auf der Box liegen, Punkte werden aus dem Ball-Kreis hinausgedrängt und von den Box-Kanten weggeschoben, das Seil legt sich über Objekte (Anti-Tunneling: maximale Fallgeschwindigkeit, Kanten-Marge)
+- **Physik (identisch zu rope_sim.py):** 37 Punkte in den Listen `X`, `Y`, `alte X`, `alte Y`, generische Constraint-Tabelle (`CA`/`CB`/`CR` = Punkt a, Punkt b, Ruhelänge), Schwerkraft −0,35/Frame, Dämpfung 0,985, 10 Constraint-Iterationen, Bodenkollision mit Reibung
+- **Angepasst für Scratch:** y-Achse invertiert (Scratch: +y = oben), Punkt 1 (Seilanker) ist fest oben in der Mitte verankert, gegriffener Punkt folgt der Maus, Variable `Ziehen` = 1 beim Ziehen, `klebB` ≠ 0 = ein Objekt ist am Seil festgemacht (beide als Monitor sichtbar)
 
 ### Selbst generieren
 
