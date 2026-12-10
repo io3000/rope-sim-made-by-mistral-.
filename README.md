@@ -34,7 +34,9 @@ python3 rope_sim.py   # erzeugt seil.gif (240 Frames, schwingender Anker)
   | **4** | 🚀 Rakete |
   | **5** | ⬜ Tuch (hängt an 4 Pinns) |
   | **6** | 🪢 Seil (unten befestigt) |
+  | **7** | 🌊 Wasser (Becken, 160 px breit) |
 - **Rakete:** **Leertaste** zündet den Schub (Variable `RON` = 1) – Treibstoff (`RFUEL`) begrenzt die Brenndauer, die Rakete beschleunigt entlang ihrer Achse, kippt und fliegt realistisch
+- **Wasser:** Mit **Taste 7 + Klick** ein Becken an die Klickstelle setzen (max. 8 Becken, halbtransparente Füllung mit animierter Wellenoberfläche). Objekte im Wasser erfahren **Auftrieb** (tiefenabhängig – sie treiben ~10 px eingetaucht und bobben an der Oberfläche) und **Wasserwiderstand** (Bewegungen werden gedämpft). Ein Ball schwimmt, eine Box schwimmt flach, das Seil legt sich an die Oberfläche – und man kann Objekte mit dem Seil **unter Wasser** ziehen!
 - **Objekte (alle greifbar – Maustaste in 60 px Reichweite drücken, ziehen, loslassen):**
   - ⚪ **Seil** (gold): 20 Punkte, hängt am Anker und schwingt
   - 🟫 **Box** (braun): 4 Ecken + Diagonalen-Versteifung – kippt und dreht sich physikalisch korrekt

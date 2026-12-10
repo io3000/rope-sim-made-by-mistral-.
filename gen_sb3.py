@@ -20,14 +20,15 @@ VIDS = {n: f"var_{n}" for n in ["i", "j", "k", "m", "vx", "vy", "dx", "dy", "d",
                                 "ang", "ca", "cb", "cr", "za", "zb", "len2", "marg", "w",
                                 "seilIdx", "nc", "ux", "uy", "ropHit",
                                 "treffer", "trefferIdx", "klebIdx", "segIdx",
-                                "Werkzeug", "mx", "my",
+                                "Werkzeug", "mx", "my", "wf",
                                 "Ziehen", "alteZiehen", "greifIndex", "greifDist", "klebB"]}
 LIDS = {n: f"list_{n}" for n in ["X", "Y", "alte X", "alte Y",
                                  "CA", "CB", "CR", "ZA", "ZB", "ZC", "ZS",
                                  "GA", "GB", "GI", "GSEG",
                                  "ROPESTART", "PINS", "PINX", "PINY",
                                  "BALLS", "SPOKE", "W", "CIRC", "HEADS", "BOXSEG",
-                                 "RN", "RON", "RFUEL"]}
+                                 "RN", "RON", "RFUEL",
+                                 "WA", "WB", "WS"]}   # Wasser: links/rechts/Oberflaeche
 
 # ---------- Objekt-Layout (Punkt-Indizes) ----------
 N_ROPE = 20                       # Punkte 1..20 (Punkt 1 = Anker oben Mitte)
@@ -299,7 +300,7 @@ physik("control_if_else",
 
 # 2) Spawn-Werkzeug waehlen (Tasten 1-6)
 for key, name in [("1", "Ball"), ("2", "Quadrat"), ("3", "Person"),
-                  ("4", "Rakete"), ("5", "Tuch"), ("6", "Seil")]:
+                  ("4", "Rakete"), ("5", "Tuch"), ("6", "Seil"), ("7", "Wasser")]:
     physik("control_if",
            {"CONDITION": [2, Bk.key_(key)],
             "SUBSTACK": substack_of(None, [setv("Werkzeug", Bk.T(name))])}, None)
@@ -478,8 +479,33 @@ def spawn_rope_steps():
            ]
     return st
 
+def spawn_water_steps():
+    # Becken: 160 px breit, Oberflaeche = Klick-y (geklemmt), Boden = Buehnenunterkante
+    st = [
+        setv("za", Bk.e_num(Bk.sub_(Bk.V("mx"), Bk.N(80)))),          # linke Kante
+        ("control_if", {"CONDITION": [2, Bk.lt_(Bk.V("za"), Bk.N(-238))],
+                        "SUBSTACK": substack_of(None, [setv("za", Bk.N(-238))])}, None),
+        setv("zb", Bk.e_num(Bk.add_(Bk.V("za"), Bk.N(160)))),         # rechte Kante
+        ("control_if", {"CONDITION": [2, Bk.gt_(Bk.V("zb"), Bk.N(238))],
+                        "SUBSTACK": substack_of(None, [setv("zb", Bk.N(238)), setv("za", Bk.N(78))])}, None),
+        setv("d", Bk.e_num(Bk.add_(Bk.V("my"), Bk.N(0)))),            # Oberflaeche
+        ("control_if", {"CONDITION": [2, Bk.gt_(Bk.V("d"), Bk.N(160))],
+                        "SUBSTACK": substack_of(None, [setv("d", Bk.N(160))])}, None),
+        ("control_if", {"CONDITION": [2, Bk.lt_(Bk.V("d"), Bk.N(-40))],
+                        "SUBSTACK": substack_of(None, [setv("d", Bk.N(-40))])}, None),
+        addto("WA", Bk.V("za")),
+        addto("WB", Bk.V("zb")),
+        addto("WS", Bk.V("d")),
+        # max. 8 Becken: aeltestes loeschen (Index-Verschiebung ist unkritisch,
+        # WA/WB/WS werden nur als Liste paarweise gelesen)
+        ("control_if", {"CONDITION": [2, Bk.gt_(Bk.add("data_lengthoflist", None, {"LIST": ["WA", LIDS["WA"]]}), Bk.N(8))],
+                        "SUBSTACK": substack_of(None, [dele("WA", Bk.N(1)), dele("WB", Bk.N(1)), dele("WS", Bk.N(1))])}, None),
+    ]
+    return st
+
 SPAWNS = [("Ball", spawn_ball_steps), ("Quadrat", spawn_box_steps), ("Person", spawn_person_steps),
-          ("Rakete", spawn_rocket_steps), ("Tuch", spawn_cloth_steps), ("Seil", spawn_rope_steps)]
+          ("Rakete", spawn_rocket_steps), ("Tuch", spawn_cloth_steps), ("Seil", spawn_rope_steps),
+          ("Wasser", spawn_water_steps)]
 
 # 4) Steigende Flanke (0->1): Spawn-Werkzeug ODER naechstgelegenen Punkt greifen
 flank_steps = [
@@ -646,6 +672,7 @@ physik("control_if",
 physik(*setv("alteZiehen", Bk.V("Ziehen")))
 physik(*setv("klebB", Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["GI", LIDS["GI"]]}))))
 physik("pen_clear")
+physik(*incr("wf"))          # Frame-Zaehler fuer Wellenanimation
 
 # 6) Integration (Verlet) ueber ALLE Punkte
 physik(*setv("i", Bk.T("1")))
@@ -697,6 +724,42 @@ physik("control_repeat",
               "SUBSTACK": substack_of(None, _thrust_body)}, None),
             incr("j"),
         ])}, None)
+
+# 6c) Wasser: Auftrieb (tiefenabhaengig) + Wasserwiderstand fuer alle Punkte
+#      in einem Becken. Auftrieb b = 0,035 * Tiefe (max. 20 px) -> Gleichgewicht
+#      bei ~10 px Submersion (bobbing an der Oberflaeche), Widerstand 0,85.
+#      Verlet: vy' = (Y - alteY) - ...; alteY kleiner -> vy groesser (nach oben).
+physik(*setv("k", Bk.T("1")))
+_wasser_outer = [
+    setv("i", Bk.T("1")),
+    ("control_repeat",
+     {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["X", LIDS["X"]]})),
+      "SUBSTACK": substack_of(None, [
+          ("control_if",
+           {"CONDITION": [2, Bk.and_(Bk.gt_(Bk.item("X", Bk.V("i")), Bk.item("WA", Bk.V("k"))),
+                                     Bk.and_(Bk.lt_(Bk.item("X", Bk.V("i")), Bk.item("WB", Bk.V("k"))),
+                                             Bk.lt_(Bk.item("Y", Bk.V("i")), Bk.item("WS", Bk.V("k")))))],
+            "SUBSTACK": substack_of(None, [
+                setv("d", Bk.e_text(Bk.sub_(Bk.item("WS", Bk.V("k")), Bk.item("Y", Bk.V("i"))))),
+                ("control_if", {"CONDITION": [2, Bk.gt_(Bk.V("d"), Bk.N(20))],
+                                "SUBSTACK": substack_of(None, [setv("d", Bk.N(20))])}, None),
+                # senkrecht: vy' = vy*0,85 + 0,035*Tiefe (Auftrieb)
+                repl("alte Y", Bk.V("i"),
+                     Bk.e_text(Bk.sub_(Bk.item("Y", Bk.V("i")),
+                                       Bk.add_(Bk.mul_(Bk.sub_(Bk.item("Y", Bk.V("i")), Bk.item("alte Y", Bk.V("i"))), Bk.N(0.85)),
+                                               Bk.mul_(Bk.N(0.035), Bk.V("d")))))),
+                # horizontal: vx' = vx*0,85 (Wasserwiderstand)
+                repl("alte X", Bk.V("i"),
+                     Bk.e_text(Bk.sub_(Bk.item("X", Bk.V("i")),
+                                       Bk.mul_(Bk.sub_(Bk.item("X", Bk.V("i")), Bk.item("alte X", Bk.V("i"))), Bk.N(0.85))))),
+            ])}, None),
+          incr("i"),
+      ])}, None),
+    incr("k"),
+]
+physik("control_repeat",
+       {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["WA", LIDS["WA"]]})),
+        "SUBSTACK": substack_of(None, _wasser_outer)}, None)
 
 # 7) Constraints: 10 Iterationen ueber die generische Constraint-Tabelle
 def cons_pass_steps():
@@ -1016,6 +1079,58 @@ seg_draw_steps = [
     incr("k"),
 ]
 physik("pen_penUp", None, None)
+
+# 12a) Wasser zeichnen: halbtransparente Fuellung + animierte Wellenoberflaeche
+_wasser_fill = [
+    setv("m", Bk.N(0)),
+    ("control_repeat",
+     {"TIMES": Bk.e_num(Bk.math_("floor", Bk.div_(Bk.sub_(Bk.item("WS", Bk.V("k")), Bk.N(GROUND)), Bk.N(8)))),
+      "SUBSTACK": substack_of(None, [
+          setv("d", Bk.e_text(Bk.sub_(Bk.item("WS", Bk.V("k")), Bk.add_(Bk.mul_(Bk.V("m"), Bk.N(8)), Bk.N(4))))),
+          ("pen_penUp", None, None),
+          ("motion_gotoxy", {"X": Bk.e_num(Bk.item("WA", Bk.V("k"))), "Y": Bk.V("d")}, None),
+          ("pen_penDown", None, None),
+          ("motion_gotoxy", {"X": Bk.e_num(Bk.item("WB", Bk.V("k"))), "Y": Bk.V("d")}, None),
+          ("pen_penUp", None, None),
+          incr("m"),
+      ])}, None),
+]
+_wasser_surf = [
+    ("pen_setPenColorToColor", {"COLOR": [1, [9, "#8fd8ff"]]}, None),
+    ("pen_setPenColorParamTo", {"VALUE": Bk.N(30)}, {"COLOR_PARAM": ["transparency", None]}),
+    ("pen_setPenSizeTo", {"SIZE": Bk.N(5)}, None),
+    setv("m", Bk.N(0)),
+    # Stift an der linken Oberflaeche mit Welle absetzen
+    ("pen_penUp", None, None),
+    ("motion_gotoxy",
+     {"X": Bk.e_num(Bk.item("WA", Bk.V("k"))),
+      "Y": Bk.e_num(Bk.add_(Bk.item("WS", Bk.V("k")),
+                            Bk.mul_(Bk.N(2.5), Bk.sin_(Bk.add_(Bk.mul_(Bk.item("WA", Bk.V("k")), Bk.N(9)),
+                                                               Bk.mul_(Bk.V("wf"), Bk.N(2)))))))}, None),
+    ("pen_penDown", None, None),
+    ("control_repeat",
+     {"TIMES": Bk.e_num(Bk.math_("floor", Bk.div_(Bk.sub_(Bk.item("WB", Bk.V("k")), Bk.item("WA", Bk.V("k"))), Bk.N(8)))),
+      "SUBSTACK": substack_of(None, [
+          setv("d", Bk.e_text(Bk.add_(Bk.mul_(Bk.V("m"), Bk.N(8)), Bk.N(4)))),
+          ("motion_gotoxy",
+           {"X": Bk.e_num(Bk.add_(Bk.item("WA", Bk.V("k")), Bk.V("d"))),
+            "Y": Bk.e_num(Bk.add_(Bk.item("WS", Bk.V("k")),
+                                  Bk.mul_(Bk.N(2.5), Bk.sin_(Bk.add_(Bk.mul_(Bk.add_(Bk.item("WA", Bk.V("k")), Bk.V("d")), Bk.N(9)),
+                                                                     Bk.mul_(Bk.V("wf"), Bk.N(2)))))))}, None),
+          incr("m"),
+      ])}, None),
+    ("pen_penUp", None, None),
+]
+_wasser_head = [
+    ("pen_setPenColorToColor", {"COLOR": [1, [9, "#3aa0ff"]]}, None),
+    ("pen_setPenColorParamTo", {"VALUE": Bk.N(55)}, {"COLOR_PARAM": ["transparency", None]}),
+    ("pen_setPenSizeTo", {"SIZE": Bk.N(8)}, None),
+]
+physik(*setv("k", Bk.T("1")))
+physik("control_repeat",
+       {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["WA", LIDS["WA"]]})),
+        "SUBSTACK": substack_of(None, _wasser_head + _wasser_fill + _wasser_surf + [incr("k")])}, None)
+
 physik(*setv("k", Bk.T("1")))
 physik("control_repeat",
        {"TIMES": Bk.e_num(Bk.add("data_lengthoflist", None, {"LIST": ["ZA", LIDS["ZA"]]})),
